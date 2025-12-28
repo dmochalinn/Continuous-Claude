@@ -623,6 +623,26 @@ def get_session_metrics(project_id: str, api_key: str, session_id: str) -> dict:
         WHERE root_span_id = '{session_id}'
     """, api_key)
 
+    # Session duration from span timing
+    timing = run_sql(project_id, f"""
+        SELECT
+            MIN(created) as started,
+            MAX(created) as ended
+        FROM logs
+        WHERE root_span_id = '{session_id}'
+    """, api_key)
+
+    # Calculate duration in seconds
+    duration_seconds = 0
+    if timing and timing[0].get("started") and timing[0].get("ended"):
+        try:
+            started = datetime.fromisoformat(timing[0]["started"].replace('Z', '+00:00'))
+            ended = datetime.fromisoformat(timing[0]["ended"].replace('Z', '+00:00'))
+            duration_seconds = (ended - started).total_seconds()
+        except (ValueError, AttributeError):
+            # If timestamp parsing fails, default to 0
+            pass
+
     # Agent durations (count-based for now, timing TODO)
     agents = run_sql(project_id, f"""
         SELECT metadata['agent_type'] as agent, COUNT(*) as count
@@ -640,7 +660,7 @@ def get_session_metrics(project_id: str, api_key: str, session_id: str) -> dict:
         "span_count": int(spans[0]["total"] or 0) if spans else 0,
         "tool_calls": sum(tool_counts.values()),
         "tool_counts": tool_counts,
-        "duration_seconds": 0,  # TODO: calculate from span timing
+        "duration_seconds": duration_seconds,
         "agent_durations": {a["agent"]: 0 for a in agents} if agents else {}
     }
 
